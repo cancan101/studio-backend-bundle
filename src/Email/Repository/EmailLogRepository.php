@@ -15,11 +15,12 @@ namespace Pimcore\Bundle\StudioBackendBundle\Email\Repository;
 
 use Pimcore\Bundle\GenericDataIndexBundle\Enum\Search\SortDirection;
 use Pimcore\Bundle\StaticResolverBundle\Models\Tool\EmailLogResolverInterface;
+use Pimcore\Bundle\StudioBackendBundle\Email\MappedParameter\EmailLogParameters;
 use Pimcore\Bundle\StudioBackendBundle\Exception\Api\NotFoundException;
 use Pimcore\Bundle\StudioBackendBundle\Filter\MappedParameter\FilterParameter;
-use Pimcore\Bundle\StudioBackendBundle\MappedParameter\CollectionParameters;
 use Pimcore\Model\Tool\Email\Log;
 use Pimcore\Model\Tool\Email\Log\Listing;
+use function in_array;
 
 /**
  * @internal
@@ -28,13 +29,15 @@ final readonly class EmailLogRepository implements EmailLogRepositoryInterface
 {
     private const DEFAULT_ORDER_KEY = 'sentDate';
 
+    private const array SORTABLE_KEYS = ['id', 'sentDate', 'from', 'to', 'subject'];
+
     public function __construct(
         private EmailLogResolverInterface $emailLogResolver,
     ) {
     }
 
     public function getListing(
-        CollectionParameters $parameters,
+        EmailLogParameters $parameters,
         ?string $email = null,
     ): Listing {
         $limit = $parameters->getPageSize();
@@ -43,6 +46,15 @@ final readonly class EmailLogRepository implements EmailLogRepositoryInterface
         $listing->setOffset(($parameters->getPage() - 1) * $limit);
         $listing->setOrderKey(self::DEFAULT_ORDER_KEY);
         $listing->setOrder('DESC');
+
+        return $this->applyDocumentFilter($listing, $parameters);
+    }
+
+    private function applyDocumentFilter(Listing $listing, EmailLogParameters $parameters): Listing
+    {
+        if ($parameters->getDocumentId() !== null) {
+            $listing->setCondition('documentId = ?', [$parameters->getDocumentId()]);
+        }
 
         return $listing;
     }
@@ -120,7 +132,11 @@ final readonly class EmailLogRepository implements EmailLogRepositoryInterface
         $listing->setOffset($filter->getStart());
 
         $sortFilter = $filter->getSortFilter();
-        if ($sortFilter->getKey() && $sortFilter->getDirection()) {
+        if (
+            $sortFilter->getKey()
+            && in_array($sortFilter->getKey(), self::SORTABLE_KEYS, true)
+            && $sortFilter->getDirection()
+        ) {
             $listing->setOrderKey($sortFilter->getKey());
             $listing->setOrder(
                 strtolower($sortFilter->getDirection()) === SortDirection::DESC->value

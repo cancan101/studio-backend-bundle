@@ -36,6 +36,7 @@ use Pimcore\Model\DataObject\Service as DataObjectService;
 use Pimcore\Model\User;
 use Pimcore\Model\UserInterface;
 use function sprintf;
+use function strlen;
 
 /**
  * @internal
@@ -97,7 +98,8 @@ final readonly class CloneService implements CloneServiceInterface
         DataObject $parent,
         UserInterface $user
     ): DataObject {
-        if (!$parent->isAllowed(ElementPermissions::CREATE_PERMISSION)) {
+        /** @var User $user because of the core method */
+        if (!$parent->isAllowed(ElementPermissions::CREATE_PERMISSION, $user)) {
             throw new ForbiddenException(
                 sprintf(
                     'Missing permissions on target element %s',
@@ -131,13 +133,12 @@ final readonly class CloneService implements CloneServiceInterface
     ): DataObject {
         $originalParent = $this->dataObjectService->getDataObjectElement($user, $originalParentId);
         $parent = $this->dataObjectService->getDataObjectElement($user, $parentId);
-        $parentPath = preg_replace(
-            '@^' . $originalParent->getRealFullPath() . '@',
-            $parent . '/',
-            $source->getRealPath()
-        );
+        $relativePath = substr($source->getRealPath(), strlen($originalParent->getRealFullPath()));
 
-        return $this->dataObjectService->getDataObjectElementByPath($user, $parentPath);
+        return $this->dataObjectService->getDataObjectElementByPath(
+            $user,
+            rtrim($parent->getRealFullPath(), '/') . rtrim($relativePath, '/')
+        );
     }
 
     private function cloneChildrenWithExecutionEngine(
@@ -162,6 +163,8 @@ final readonly class CloneService implements CloneServiceInterface
                 EnvironmentVariables::ORIGINAL_PARENT_ID->value => $originalParent->getId(),
                 EnvironmentVariables::PARENT_ID->value => $newParent->getId(),
                 EnvironmentVariables::UPDATE_REFERENCES->value => $updateReferences,
+                // the root is copied before the job starts, so the handler would not know it otherwise
+                EnvironmentVariables::REWRITE_CONFIGURATION->value => [$originalParent->getId() => $newParent->getId()],
             ]
         );
         $jobRun = $this->jobExecutionAgent->startJobExecution(

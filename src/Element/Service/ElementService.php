@@ -19,6 +19,7 @@ use Pimcore\Bundle\StudioBackendBundle\Element\Event\PreResolve\ElementResolveEv
 use Pimcore\Bundle\StudioBackendBundle\Element\Event\PreResponse\ElementSubtypeEvent;
 use Pimcore\Bundle\StudioBackendBundle\Element\Request\PathParameter;
 use Pimcore\Bundle\StudioBackendBundle\Element\Request\SearchTermParameter;
+use Pimcore\Bundle\StudioBackendBundle\Element\Schema\PublishedState;
 use Pimcore\Bundle\StudioBackendBundle\Element\Schema\Subtype;
 use Pimcore\Bundle\StudioBackendBundle\Exception\Api\NotFoundException;
 use Pimcore\Bundle\StudioBackendBundle\MappedParameter\ElementParameters;
@@ -121,8 +122,16 @@ final readonly class ElementService implements ElementServiceInterface
 
     public function hasElementChildren(ElementInterface $element): bool
     {
-        return ($element instanceof Asset || $element instanceof Document || $element instanceof DataObject) &&
-            $element->hasChildren();
+        // Unpublished children count as well. Without the explicit flag the answer follows
+        // the process wide "hide unpublished" setting, which the CLI bootstrap turns on: in a
+        // worker a parent holding only unpublished children looked childless, was deleted on
+        // its own and left its children behind without a parent.
+        return match (true) {
+            $element instanceof Document => $element->hasChildren(true),
+            $element instanceof DataObject => $element->hasChildren(includingUnpublished: true),
+            $element instanceof Asset => $element->hasChildren(),
+            default => false,
+        };
     }
 
     public function hasElementDependencies(ElementInterface $element): bool
@@ -146,6 +155,22 @@ final readonly class ElementService implements ElementServiceInterface
         $this->eventDispatcher->dispatch(new ElementSubtypeEvent($subtype), ElementSubtypeEvent::EVENT_NAME);
 
         return $subtype;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getElementPublishedState(ElementParameters $parameters): PublishedState
+    {
+        $user = $this->securityService->getCurrentUser();
+        $element = $this->getAllowedElementById($parameters->getType(), $parameters->getId(), $user);
+
+        $published = match (true) {
+            $element instanceof DataObject\Concrete, $element instanceof Document => $element->getPublished(),
+            default => null,
+        };
+
+        return new PublishedState($parameters->getId(), $parameters->getRequestedType(), $published);
     }
 
     /**

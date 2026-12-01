@@ -7,13 +7,29 @@ description: Configure Mercure for real-time updates in Pimcore Studio.
 
 ## Start and configure Mercure server
 
-It is recommended to use an up-to-date instance of Mercure, e.g. via their docker container. For details see
-[Mercure docs](https://mercure.rocks/docs/hub/install).
+Pimcore Studio supports two Mercure hub lines. Both are covered by the setup below, they differ only in one directive:
+
+| Hub | Docker image | `MERCURE_EXTRA_DIRECTIVES` |
+|---|---|---|
+| Mercure **1.1.3 or later** (recommended) | `dunglas/mercure:v1` | `anonymous` and `protocol_version_compatibility 8` |
+| Mercure **0.x** (e.g. 0.24) | `dunglas/mercure:v0.24` | `anonymous` only |
+
+For details see the [Mercure docs](https://mercure.rocks/docs/getting-started/installation).
+
+> This bundle still speaks the Mercure 0.x protocol. A 0.x hub understands it natively. A 1.x hub needs its
+> compatibility mode, enabled with `protocol_version_compatibility 8`: it accepts the 0.x tokens, cookie and
+> subscription parameters this bundle uses, and relaxes access token validation for them.
+>
+> - Do not add `protocol_version_compatibility 8` to a 0.x hub: Mercure 0.24 only accepts `7` and refuses to start.
+> - Do not run a 1.x hub without it: publishing fails with `401 untrusted issuer ""` and Studio receives no live updates.
+> - Pin the image to `v1` or `v0.24` instead of using `latest` or an untagged image, so that a future major version
+>   cannot break the setup. Mercure no longer ships fixes for 0.x hubs.
 
 ### Mercure configuration
 Following Mercure configuration aspects need to be considered
 - Add same JWT key to `MERCURE_PUBLISHER_JWT_KEY` and `MERCURE_SUBSCRIBER_JWT_KEY`
 - JWT key needs to be minimum 256 bits (or 32 chars) long
+- On a Mercure 1.x hub, add `protocol_version_compatibility 8` to `MERCURE_EXTRA_DIRECTIVES` (not on a 0.x hub, see above)
 
 ## Example Configuration with docker compose
 Following there are configuration snippets for a setup with docker compose.
@@ -60,13 +76,16 @@ Add Mercure to your docker compose file and make sure to add the configuration f
       - ~/.certs:/etc/nginx/certs
 
   mercure:
-    image: dunglas/mercure:latest
+    image: dunglas/mercure:v1
     restart: unless-stopped
     environment:
         # Disable HTTPS
         SERVER_NAME: ':80'
         MERCURE_PUBLISHER_JWT_KEY: '<your-256-bit-secret-min-32-chars>'
         MERCURE_SUBSCRIBER_JWT_KEY: '<your-256-bit-secret-min-32-chars>'
+        MERCURE_EXTRA_DIRECTIVES: |-
+            anonymous
+            protocol_version_compatibility 8
     expose:
         - "80"
     volumes:
@@ -83,6 +102,8 @@ Add Mercure to your docker compose file and make sure to add the configuration f
 ### config.yaml
 
 Configure Pimcore application with JWT key as well as the client side and server side URLs for Mercure.
+`hub_url_server` must be set and has no default; it is not checked at boot, but without it no updates are published.
+`hub_url_client` is optional; if it is not set, the scheme and host of the current request plus `/hub` is used.
 
 ```yaml
 pimcore_studio_backend:
@@ -99,11 +120,11 @@ If you would like to retrieve the URLs from within the application, you can use 
 These methods are available in the `Pimcore\Bundle\StudioBackendBundle\Mercure\Service\UrlServiceInterface` class interface.
 
 ## Check if Mercure is running
-To see if Mercure is up and available, call ``https://your-app-domain.com/hub`` (or `client_side_url`
+To see if Mercure is up and available, call ``https://your-app-domain.com/hub`` (or `hub_url_client`
 you configured in configuration). This request should return the text
 
 ```
-Missing "topic" parameter.
+missing "match" subscription parameter
 ```
 
 or
@@ -112,9 +133,10 @@ or
 Unauthorized
 ```
 
-> Also execute ``curl https://your-app-domain.com/hub`` (or `server_side_url` you configured in
-> configuration) from the command line of the server to ensure that the URL is also accessible by the
-> server itself.
+> Also execute `curl` against the `hub_url_server` you configured (e.g. ``curl http://mercure/.well-known/mercure``)
+> from the command line of the server, inside the PHP container if you use Docker, to ensure that the URL is
+> accessible by the server itself. The public `/hub` URL is not a substitute: it can answer while `hub_url_server`
+> is unreachable from PHP.
 
 
 ## Additional Aspects
@@ -129,14 +151,16 @@ When running Mercure as external service with external URL, make sure to configu
 Sample based on docker compose, important part is the `cors_origins` directive.
 ```yaml
   mercure:
-    image: dunglas/mercure
+    image: dunglas/mercure:v1
     restart: unless-stopped
     environment:
       # All other necessary configs ... 
       # ...
       
-      # Add anonymous directives and cors configuration
+      # Add anonymous directives, compatibility mode and cors configuration
       MERCURE_EXTRA_DIRECTIVES: |-
+          anonymous
+          protocol_version_compatibility 8
           cors_origins "https://<YOUR_PIMCORE_URL>"
 ```
 
@@ -152,8 +176,8 @@ Beware that the development UI is not working when using a reverse proxy. (See o
 #### Apache Reverse Proxy
 For Apache, for example, enable `http_proxy` in apache and add the following reverse proxy in your apache config:
 ```
-   ProxyPass /hub/ http://localhost:3000/
-   ProxyPassReverse /hub/ http://localhost:3000/
+   ProxyPass /hub http://localhost:3000/.well-known/mercure
+   ProxyPassReverse /hub http://localhost:3000/.well-known/mercure
 ```
 
 #### Nginx Reverse Proxy
@@ -167,21 +191,24 @@ For Nginx use following configuration:
 ### Development UI
 The development UI can be helpful to develop new features. It is possible to subscribe and publish messages.
 
-With the configuration below, the development ui is available at `http://localhost:8080/.well-known/mercure/ui/`.
+With the configuration below, the development UI is available at `http://localhost:8080/.well-known/mercure/debug/`.
 
 ```yaml
   mercure:
-    image: dunglas/mercure
+    image: dunglas/mercure:v1
     restart: unless-stopped
     environment:
       # All other necessary configs ... 
       # ...
-      
-      # Uncomment the following line to enable the development mode
-      command: /usr/bin/caddy run --config /etc/caddy/dev.Caddyfile
-      ports:
-        - "8080:80"
+      MERCURE_EXTRA_DIRECTIVES: |-
+          anonymous
+          protocol_version_compatibility 8
+          debugger
+    ports:
+      - "8080:80"
 ```
-The UI is available at `http://localhost:8080/.well-known/mercure/ui/` when running Mercure in development mode.
+
+`debugger` only serves the UI, which uses the token you provide, and is safe in production. `playground` also mints an
+all-access token and relaxes the hub's security settings: use it only for local development.
 
 Please note the trailing slash in the URL, without it the UI will not be available.

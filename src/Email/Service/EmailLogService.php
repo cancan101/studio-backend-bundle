@@ -17,6 +17,7 @@ use Pimcore\Bundle\StaticResolverBundle\Models\Document\DocumentResolverInterfac
 use Pimcore\Bundle\StudioBackendBundle\Email\Event\PreResponse\EmailLogEntryDetailEvent;
 use Pimcore\Bundle\StudioBackendBundle\Email\Event\PreResponse\EmailLogEntryEvent;
 use Pimcore\Bundle\StudioBackendBundle\Email\Event\PreResponse\EmailLogEntryParamsEvent;
+use Pimcore\Bundle\StudioBackendBundle\Email\MappedParameter\EmailLogParameters;
 use Pimcore\Bundle\StudioBackendBundle\Email\Repository\EmailLogRepositoryInterface;
 use Pimcore\Bundle\StudioBackendBundle\Email\Schema\EmailLogEntry;
 use Pimcore\Bundle\StudioBackendBundle\Email\Schema\EmailLogEntryDetail;
@@ -26,7 +27,6 @@ use Pimcore\Bundle\StudioBackendBundle\Email\Util\Trait\EmailLogFieldTrait;
 use Pimcore\Bundle\StudioBackendBundle\Exception\Api\EnvironmentException;
 use Pimcore\Bundle\StudioBackendBundle\Exception\Api\InvalidElementTypeException;
 use Pimcore\Bundle\StudioBackendBundle\Exception\Api\NotFoundException;
-use Pimcore\Bundle\StudioBackendBundle\MappedParameter\CollectionParameters;
 use Pimcore\Bundle\StudioBackendBundle\Response\Collection;
 use Pimcore\Bundle\StudioBackendBundle\Translation\Service\TranslatorServiceInterface;
 use Pimcore\Bundle\StudioBackendBundle\Util\Constant\ElementTypes;
@@ -38,6 +38,9 @@ use Pimcore\Twig\Extension\Templating\Placeholder\Exception;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use function count;
 use function is_array;
+use function is_bool;
+use function is_scalar;
+use function is_string;
 use function sprintf;
 
 /**
@@ -59,7 +62,7 @@ final readonly class EmailLogService implements EmailLogServiceInterface
     ) {
     }
 
-    public function listEntries(CollectionParameters $parameters): Collection
+    public function listEntries(EmailLogParameters $parameters): Collection
     {
         $list = [];
         $listing = $this->emailLogRepository->getListing($parameters);
@@ -178,7 +181,7 @@ final readonly class EmailLogService implements EmailLogServiceInterface
 
             $parsedParam = new EmailLogEntryParameter(
                 $entry['key'],
-                $value
+                $this->normalizeParamValue($value)
             );
 
             $this->eventDispatcher->dispatch(
@@ -295,6 +298,28 @@ final readonly class EmailLogService implements EmailLogServiceInterface
         }
 
         return null;
+    }
+
+    private function normalizeParamValue(mixed $value): ?string
+    {
+        if ($value === null || is_string($value)) {
+            return $value;
+        }
+
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+
+        if (is_scalar($value)) {
+            return (string) $value;
+        }
+
+        $encoded = json_encode(
+            $value,
+            JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+        );
+
+        return $encoded === false ? null : $encoded;
     }
 
     private function handleObjectParam(ElementInterface $object, string $name): EmailLogEntryParameter

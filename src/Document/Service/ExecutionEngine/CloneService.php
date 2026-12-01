@@ -39,6 +39,7 @@ use Pimcore\Model\Element\ValidationException;
 use Pimcore\Model\User;
 use Pimcore\Model\UserInterface;
 use function sprintf;
+use function strlen;
 
 /**
  * @internal
@@ -98,7 +99,8 @@ final readonly class CloneService implements CloneServiceInterface
         UserInterface $user,
         CloneData $cloneData
     ): Document {
-        if (!$parent->isAllowed(ElementPermissions::CREATE_PERMISSION)) {
+        /** @var User $user because of the core method */
+        if (!$parent->isAllowed(ElementPermissions::CREATE_PERMISSION, $user)) {
             throw new ForbiddenException(
                 sprintf(
                     'Missing permissions on target element %s',
@@ -140,13 +142,12 @@ final readonly class CloneService implements CloneServiceInterface
     ): Document {
         $originalParent = $this->documentService->getDocumentElement($user, $originalParentId);
         $parent = $this->documentService->getDocumentElement($user, $parentId);
-        $parentPath = preg_replace(
-            '@^' . $originalParent->getRealFullPath() . '@',
-            $parent . '/',
-            $source->getRealPath()
-        );
+        $relativePath = substr($source->getRealPath(), strlen($originalParent->getRealFullPath()));
 
-        return $this->documentService->getDocumentElementByPath($user, $parentPath);
+        return $this->documentService->getDocumentElementByPath(
+            $user,
+            rtrim($parent->getRealFullPath(), '/') . rtrim($relativePath, '/')
+        );
     }
 
     private function cloneChildrenWithExecutionEngine(
@@ -188,6 +189,7 @@ final readonly class CloneService implements CloneServiceInterface
             EnvironmentVariables::ORIGINAL_PARENT_ID->value => $originalParent->getId(),
             EnvironmentVariables::PARENT_ID->value => $newParent->getId(),
             EnvironmentVariables::CLONE_DATA->value => $cloneData,
+            EnvironmentVariables::REWRITE_CONFIGURATION->value => [$originalParent->getId() => $newParent->getId()],
         ];
     }
 }
